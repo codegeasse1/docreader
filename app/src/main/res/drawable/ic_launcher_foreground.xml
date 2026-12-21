@@ -4,25 +4,39 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Subtle dark-red accent glow ring -->
+    <path
+        android:fillColor="#D92D3A"
+        android:pathData="M24,34 C24,26.27 30.27,20 38,20 L62,20 L82,40 L82,76 C82,83.73 75.73,90 68,90 L38,90 C30.27,90 24,83.73 24,76 Z" />
+    <!-- Paper shadow fold -->
+    <path
+        android:fillColor="#B71C28"
+        android:pathData="M62,20 L82,40 L62,40 Z" />
+    <!-- Crisp white page lines -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M36,24 L64,24 L76,36 L76,84 L36,84 Z" />
+        android:fillAlpha="0.96"
+        android:pathData="M34,30 C34,27.79 35.79,26 38,26 L58,26 L58,38 C58,41.31 60.69,44 64,44 L76,44 L76,76 C76,80.42 72.42,84 68,84 L38,84 C33.58,84 30,80.42 30,76 L30,30 Z" />
+    <!-- Editorial text lines -->
     <path
-        android:fillColor="#FFCDD2"
-        android:pathData="M64,24 L76,36 L64,36 Z" />
-    <path
-        android:strokeColor="#C62828"
-        android:strokeWidth="4"
+        android:strokeColor="#D92D3A"
+        android:strokeWidth="4.2"
         android:strokeLineCap="round"
-        android:pathData="M45,50 L67,50" />
+        android:pathData="M40,52 L66,52" />
     <path
-        android:strokeColor="#C62828"
-        android:strokeWidth="4"
+        android:strokeColor="#14161D"
+        android:strokeWidth="3.6"
         android:strokeLineCap="round"
-        android:pathData="M45,60 L67,60" />
+        android:strokeAlpha="0.72"
+        android:pathData="M40,62 L66,62" />
     <path
-        android:strokeColor="#C62828"
-        android:strokeWidth="4"
+        android:strokeColor="#14161D"
+        android:strokeWidth="3.6"
         android:strokeLineCap="round"
-        android:pathData="M45,70 L58,70" />
+        android:strokeAlpha="0.45"
+        android:pathData="M40,72 L56,72" />
+    <!-- Accent fold highlight -->
+    <path
+        android:fillColor="#FFE2E5"
+        android:pathData="M58,26 L76,44 L64,44 C60.69,44 58,41.31 58,38 Z" />
 </vector>

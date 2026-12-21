@@ -6,13 +6,15 @@ import org.json.JSONObject
 
 data class Bookmark(val page: Int, val label: String, val createdAt: Long)
 
-/** Per-document page bookmarks (page index + optional label), kept in SharedPreferences. */
+/** Per-document page bookmarks (page index + optional label), keyed with SHA-256. */
 class BookmarkStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("docreader_bookmarks", Context.MODE_PRIVATE)
 
     fun list(uri: String): List<Bookmark> {
-        val raw = prefs.getString(key(uri), null) ?: return emptyList()
+        val raw = prefs.getString(docKey(uri), null)
+            ?: prefs.getString("doc:" + uri.hashCode().toString(16), null)
+            ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
@@ -41,6 +43,11 @@ class BookmarkStore(context: Context) {
         }
     }
 
+    fun addOrUpdate(uri: String, page: Int, label: String) {
+        val current = list(uri).filterNot { it.page == page }
+        write(uri, current + Bookmark(page, label, System.currentTimeMillis()))
+    }
+
     fun remove(uri: String, page: Int) = write(uri, list(uri).filterNot { it.page == page })
 
     private fun write(uri: String, marks: List<Bookmark>) {
@@ -50,11 +57,9 @@ class BookmarkStore(context: Context) {
                 JSONObject()
                     .put("page", b.page)
                     .put("label", b.label)
-                    .put("createdAt", b.createdAt)
+                    .put("createdAt", b.createdAt),
             )
         }
-        prefs.edit().putString(key(uri), arr.toString()).apply()
+        prefs.edit().putString(docKey(uri), arr.toString()).apply()
     }
-
-    private fun key(uri: String) = "doc:" + uri.hashCode().toString(16)
 }

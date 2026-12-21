@@ -29,6 +29,10 @@ class PdfPrintAdapter(
         callback: LayoutResultCallback?,
         extras: Bundle?,
     ) {
+        if (cancellationSignal?.isCanceled == true) {
+            callback?.onLayoutCancelled()
+            return
+        }
         val info = PrintDocumentInfo.Builder(name)
             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
             .setPageCount(pageCount.coerceAtLeast(1))

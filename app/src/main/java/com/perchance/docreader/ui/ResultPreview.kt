@@ -5,8 +5,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,21 +24,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -49,8 +62,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -59,19 +76,22 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.perchance.docreader.data.formatSize
 import com.perchance.docreader.pdf.PdfDocumentHandle
+import com.perchance.docreader.ui.theme.BrandColors
+import com.perchance.docreader.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
-/** Copies a private (cache/file) PDF out to a destination the user picked through the SAF. */
+/** Copies a private cache file out to a SAF destination Uri. */
 fun copyFileTo(context: Context, src: File, dest: Uri): Boolean = runCatching {
     context.contentResolver.openOutputStream(dest)?.use { out ->
         src.inputStream().use { it.copyTo(out) }
     } != null
 }.getOrDefault(false)
 
-/** Shares a private file by tunnelling it through our own FileProvider. */
+/** Shares a private file via FileProvider. */
 fun shareFile(context: Context, file: File, mime: String, title: String): Boolean = runCatching {
     val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -84,11 +104,9 @@ fun shareFile(context: Context, file: File, mime: String, title: String): Boolea
 }.getOrDefault(false)
 
 /**
- * Shows the file an operation just produced, *before* the user is asked where to save it.
- *
- * The work goes into a temporary cache file, this overlay renders it (with page navigation for
- * PDFs, or a scrollable text body for text exports), and only then can the user pick a
- * destination with "Save". "Share" hands the file to another app, and closing discards it.
+ * Full-screen preview shown before saving any generated PDF, image, or text export.
+ * Features: editable filename, pinch/double-tap zoom, page scrubber, one-tap Save to Downloads
+ * (API 29+), Save as… (SAF), Share, Open directly, and Discard.
  */
 @Composable
 fun ResultPreview(
@@ -103,12 +121,20 @@ fun ResultPreview(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dark = LocalIsDarkTheme.current
     val snackbar = remember { SnackbarHostState() }
     val isPdf = mime == "application/pdf"
     val isImage = mime.startsWith("image/")
 
-    val handle = remember(file) {
-        if (isPdf) runCatching { PdfDocumentHandle(context, Uri.fromFile(file)) }.getOrNull() else null
+    var fileName by remember(suggestedName) { mutableStateOf(suggestedName) }
+    var renameOpen by remember { mutableStateOf(false) }
+
+    val handle by produceState<PdfDocumentHandle?>(initialValue = null, file, isPdf) {
+        value = if (isPdf) {
+            withContext(Dispatchers.IO) {
+                runCatching { PdfDocumentHandle(context, Uri.fromFile(file)) }.getOrNull()
+            }
+        } else null
     }
     DisposableEffect(handle) {
         onDispose { handle?.close() }
@@ -117,9 +143,9 @@ fun ResultPreview(
     var pageIndex by remember(file) { mutableStateOf(0) }
     val pageCount = (handle?.pageCount ?: 1).coerceAtLeast(1)
     val bitmap by produceState<Bitmap?>(initialValue = null, handle, pageIndex) {
-        value = handle?.let { h -> withContext(Dispatchers.IO) { h.render(pageIndex, 1000) } }
+        value = handle?.let { h -> withContext(Dispatchers.IO) { h.render(pageIndex, 1200) } }
     }
-    val text by produceState<String?>(initialValue = null, file, isPdf) {
+    val text by produceState<String?>(initialValue = null, file, isPdf, isImage) {
         value = if (isPdf || isImage) null else withContext(Dispatchers.IO) {
             runCatching { file.readText() }.getOrDefault("")
         }
@@ -127,16 +153,17 @@ fun ResultPreview(
     val image by produceState<Bitmap?>(initialValue = null, file, isImage) {
         value = if (isImage) withContext(Dispatchers.IO) {
             runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-        } else {
-            null
-        }
+        } else null
     }
 
     var savedUri by remember { mutableStateOf<Uri?>(null) }
-    val save = rememberCreateDocument(mime) { dest ->
+    var savedLocationLabel by remember { mutableStateOf("the folder you chose") }
+
+    val saveSaf = rememberCreateDocument(mime) { dest ->
         scope.launch {
             val ok = withContext(Dispatchers.IO) { copyFileTo(context, file, dest) }
             if (ok) {
+                savedLocationLabel = "the folder you chose"
                 savedUri = dest
                 onSaved?.invoke()
             } else {
@@ -145,168 +172,311 @@ fun ResultPreview(
         }
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
-                        Text(
-                            "Preview before saving",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = onDiscard) {
-                        Icon(Icons.Filled.Close, contentDescription = "Discard")
-                    }
+    fun quickSaveToDownloads() {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                saveFileToDownloads(context, file, fileName.ifBlank { suggestedName }, mime)
+            }
+            if (uri != null) {
+                savedLocationLabel = "Downloads/DocReader"
+                savedUri = uri
+                onSaved?.invoke()
+            } else {
+                saveSaf.launch(fileName.ifBlank { suggestedName })
+            }
+        }
+    }
+
+    var scale by remember(pageIndex, file) { mutableStateOf(1f) }
+    var offset by remember(pageIndex, file) { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val next = (scale * zoomChange).coerceIn(1f, 4f)
+        scale = next
+        offset = if (next > 1.01f) offset + panChange else Offset.Zero
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                    )
+                    Text(
+                        fileName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
-
-                Spacer(Modifier.height(10.dp))
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color(0xFFE9E9EE), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    when {
-                        isImage -> {
-                            val bmp = image
-                            if (bmp == null) {
-                                CircularProgressIndicator()
-                            } else {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Image preview",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                                )
-                            }
-                        }
-
-                        isPdf -> {
-                            val bmp = bitmap
-                            if (bmp == null) {
-                                CircularProgressIndicator()
-                            } else {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Preview page ${pageIndex + 1}",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                                )
-                            }
-                        }
-
-                        else -> {
-                            val body = text
-                            if (body == null) {
-                                CircularProgressIndicator()
-                            } else {
-                                Text(
-                                    text = body.take(20000).ifBlank { "(no readable text)" },
-                                    fontSize = 13.sp,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(12.dp),
-                                )
-                            }
-                        }
-                    }
+                IconButton(onClick = { renameOpen = true }) {
+                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename file")
                 }
+                IconButton(onClick = onDiscard) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Discard")
+                }
+            }
 
-                Spacer(Modifier.height(8.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (note != null) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 ) {
-                    if (isPdf && pageCount > 1) {
-                        IconButton(
-                            onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) },
-                            enabled = pageIndex > 0,
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Previous page")
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            buildString {
-                                append(
-                                    when {
-                                        isPdf -> "$pageCount page${if (pageCount == 1) "" else "s"}"
-                                        isImage -> "Image export"
-                                        else -> "Text export"
-                                    },
-                                )
-                                append("  ·  ")
-                                append(formatSize(file.length()))
-                                append("  ·  ")
-                                append(suggestedName)
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Preview Stage
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (dark) Color(0xFF181B24) else Color(0xFFE4E6ED))
+                    .pointerInput(pageIndex, file) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.4f
+                                }
                             },
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
                         )
-                        if (note != null) {
-                            Text(
-                                note,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 2,
+                    }
+                    .transformable(state = transformState, enabled = isPdf || isImage),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    isImage -> {
+                        val bmp = image
+                        if (bmp == null) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Image preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                                    .graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = offset.x,
+                                        translationY = offset.y,
+                                    ),
                             )
                         }
                     }
-                    if (isPdf && pageCount > 1) {
-                        IconButton(
-                            onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) },
-                            enabled = pageIndex < pageCount - 1,
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Next page")
+
+                    isPdf -> {
+                        val bmp = bitmap
+                        if (bmp == null) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Preview page ${pageIndex + 1}",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                                    .graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = offset.x,
+                                        translationY = offset.y,
+                                    ),
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val body = text
+                        if (body == null) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxSize().padding(10.dp),
+                            ) {
+                                Text(
+                                    text = body.take(40_000).ifBlank { "(no readable text)" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(14.dp),
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(10.dp))
+                // Floating meta pill
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color(0xBB14161D),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                ) {
+                    Text(
+                        buildString {
+                            if (isPdf) append("${pageIndex + 1} / $pageCount")
+                            else if (isImage) append("Image")
+                            else append("Text")
+                            append("  ·  ")
+                            append(formatSize(file.length()))
+                        },
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
 
+            // Multi-page scrubber
+            if (isPdf && pageCount > 1) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onDiscard) { Text("Discard") }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = {
+                    IconButton(
+                        onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) },
+                        enabled = pageIndex > 0,
+                    ) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous page")
+                    }
+                    Slider(
+                        value = pageIndex.toFloat(),
+                        onValueChange = { pageIndex = it.roundToInt().coerceIn(0, pageCount - 1) },
+                        valueRange = 0f..(pageCount - 1).toFloat(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) },
+                        enabled = pageIndex < pageCount - 1,
+                    ) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Next page")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+
+            // Primary action bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = {
                         if (!shareFile(context, file, mime, title)) {
                             scope.launch { snackbar.showSnackbar("Could not share the file") }
                         }
-                    }) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Share")
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    FilledTonalButton(
+                        onClick = { saveSaf.launch(fileName.ifBlank { suggestedName }) },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("As…")
                     }
-                    Button(onClick = { save.launch(suggestedName) }) {
-                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Button(
+                        onClick = { quickSaveToDownloads() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save", maxLines = 1)
+                    }
+                } else {
+                    Button(
+                        onClick = { saveSaf.launch(fileName.ifBlank { suggestedName }) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Save")
                     }
                 }
-                Spacer(Modifier.height(6.dp))
             }
-
-            SnackbarHost(
-                hostState = snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            Spacer(Modifier.height(4.dp))
         }
+    }
+
+    if (renameOpen) {
+        var draft by remember(fileName) { mutableStateOf(fileName) }
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Rename file", fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("File name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = draft.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                        if (cleaned.isNotEmpty()) fileName = cleaned
+                        renameOpen = false
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameOpen = false }) { Text("Cancel") }
+            },
+        )
     }
 
     savedUri?.let { dest ->
@@ -315,21 +485,35 @@ fun ResultPreview(
                 savedUri = null
                 onDiscard()
             },
-            title = { Text("Saved") },
-            text = { Text("\"$suggestedName\" was saved to the folder you chose.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    savedUri = null
-                    if (onOpen != null) onOpen(dest, suggestedName) else onDiscard()
-                }) {
-                    Text(if (onOpen != null) "Open" else "Done")
+            shape = RoundedCornerShape(22.dp),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(BrandColors.Emerald.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = BrandColors.Emerald)
                 }
             },
-            dismissButton = if (onOpen != null) {
-                { TextButton(onClick = { savedUri = null; onDiscard() }) { Text("Done") } }
-            } else {
-                null
+            title = { Text("Saved successfully", fontWeight = FontWeight.SemiBold) },
+            text = { Text("\"$fileName\" was saved to $savedLocationLabel.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        savedUri = null
+                        if (onOpen != null && isPdf) onOpen(dest, fileName) else onDiscard()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(if (onOpen != null && isPdf) "Open PDF" else "Done")
+                }
             },
+            dismissButton = if (onOpen != null && isPdf) {
+                {
+                    TextButton(onClick = { savedUri = null; onDiscard() }) { Text("Done") }
+                }
+            } else null,
         )
     }
 }

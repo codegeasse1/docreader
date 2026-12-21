@@ -4,7 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,30 +22,42 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Comment
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.ViewModule
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.SaveAs
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.TextSnippet
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,11 +65,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,23 +82,38 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.perchance.docreader.data.AnnotationStore
 import com.perchance.docreader.data.BookmarkStore
 import com.perchance.docreader.data.RecentStore
 import com.perchance.docreader.data.formatSize
 import com.perchance.docreader.data.queryFileMeta
+import com.perchance.docreader.data.stemOf
+import com.perchance.docreader.pdf.ANNOTATION_COLORS
+import com.perchance.docreader.pdf.PageNumberConfig
+import com.perchance.docreader.pdf.PdfMetadata
 import com.perchance.docreader.pdf.PdfOps
+import com.perchance.docreader.pdf.WatermarkConfig
+import com.perchance.docreader.pdf.label
+import com.perchance.docreader.ui.theme.BrandColors
+import com.perchance.docreader.ui.theme.tintSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
+/**
+ * Password-aware File Tools hub: wraps every single PDF operation with DocumentGate so encrypted
+ * PDFs work reliably everywhere.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileMenuScreen(
@@ -102,494 +135,822 @@ fun FileMenuScreen(
     val documentUri = remember(uri) { Uri.parse(uri) }
 
     val (_, size) = remember(uri) { queryFileMeta(context, documentUri) }
-    var starred by remember(uri) {
-        mutableStateOf(store.list().firstOrNull { it.uri == uri }?.starred == true)
-    }
+    var starred by remember(uri) { mutableStateOf(store.get(uri)?.starred == true) }
     var busy by remember { mutableStateOf<String?>(null) }
     var infoText by remember { mutableStateOf<String?>(null) }
     var annotationsOpen by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var metaInitial by remember { mutableStateOf(PdfMetadata()) }
 
-    // ---- pending operation payloads (consumed by the launchers below) ----
-    var compressWidth by remember { mutableStateOf(1400) }
-    var compressQuality by remember { mutableStateOf(72) }
     val pendingResult = remember { mutableStateOf<File?>(null) }
     var pendingTitle by remember { mutableStateOf("") }
     var pendingSuggested by remember { mutableStateOf("") }
+    var pendingMime by remember { mutableStateOf("application/pdf") }
     var pendingNote by remember { mutableStateOf<String?>(null) }
 
-    fun base() = name.replace(".pdf", "", ignoreCase = true)
-
-    /**
-     * Runs [op] into a private cache file and shows the result, so the user reviews the file
-     * before being asked where to save it. [op] may return a short note shown in the preview.
-     */
-    fun produce(title: String, suggested: String, op: (Uri) -> String?) {
-        scope.launch {
-            busy = "Working…"
-            val out = File.createTempFile("docreader_result_", ".pdf", context.cacheDir)
-            val outcome = withContext(Dispatchers.IO) { runCatching { op(Uri.fromFile(out)) } }
-            busy = null
-            outcome.onSuccess { note ->
-                if (out.length() > 0L) {
-                    pendingTitle = title
-                    pendingSuggested = suggested
-                    pendingNote = note
-                    pendingResult.value = out
-                } else {
-                    snackbar.showSnackbar("Operation failed")
+    DocumentGate(uri = uri, onAbort = onBack) { handle, password ->
+        fun produce(
+            title: String,
+            suggested: String,
+            mime: String = "application/pdf",
+            op: (Uri) -> String?,
+        ) {
+            scope.launch {
+                busy = "Processing…"
+                val ext = when (mime) {
+                    "text/plain" -> ".txt"
+                    "text/html" -> ".html"
+                    "image/png" -> ".png"
+                    else -> ".pdf"
                 }
-            }.onFailure { snackbar.showSnackbar("Operation failed: ${it.message}") }
-        }
-    }
-
-    val mergePick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) {
-            val sources = listOf(documentUri) + uris
-            produce("Merged PDF", "${base()}_merged.pdf") { dest ->
-                PdfOps.merge(context, sources, null, dest)
-                "Merged ${sources.size} files"
-            }
-        }
-    }
-    val folderPick = rememberPickFolder { dir ->
-        scope.launch {
-            busy = "Splitting pages…"
-            val written = withContext(Dispatchers.IO) {
-                runCatching { PdfOps.splitToPages(context, documentUri, null, dir, name) }.getOrDefault(emptyList())
-            }
-            busy = null
-            snackbar.showSnackbar("Wrote ${written.size} file(s)")
-        }
-    }
-    val imagePagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isNotEmpty()) {
-            produce("PDF with images", "${base()}_images.pdf") { dest ->
-                val added = PdfOps.insertImages(context, documentUri, null, uris, dest)
-                "Added $added new page${if (added == 1) "" else "s"}"
-            }
-        }
-    }
-
-    var dialog by remember { mutableStateOf<String?>(null) }
-
-    fun share() {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, documentUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share document"))
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = { Text(name, maxLines = 1, fontSize = 15.sp) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                val out = File.createTempFile("docreader_result_", ext, context.cacheDir)
+                val outcome = withContext(Dispatchers.IO) { runCatching { op(Uri.fromFile(out)) } }
+                busy = null
+                outcome.onSuccess { note ->
+                    if (out.length() > 0L) {
+                        pendingTitle = title
+                        pendingSuggested = suggested
+                        pendingMime = mime
+                        pendingNote = note
+                        pendingResult.value = out
+                    } else {
+                        out.delete()
+                        snackbar.showSnackbar("Operation produced an empty file")
                     }
-                },
-            )
-        },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Filled.PictureAsPdf,
-                        contentDescription = null,
-                        tint = Color(0xFFC62828),
-                        modifier = Modifier.size(40.dp),
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(name, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Text(
-                            formatSize(size),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }.onFailure { err ->
+                    out.delete()
+                    snackbar.showSnackbar(err.message ?: "Operation failed")
+                }
+            }
+        }
+
+        val mergePick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) {
+                val sources = listOf(documentUri) + uris
+                produce("Merged PDF", "${stemOf(name)}_merged.pdf") { dest ->
+                    PdfOps.merge(context, sources, password, dest)
+                    "Merged ${sources.size} PDFs"
+                }
+            }
+        }
+        val imagePagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+            if (uris.isNotEmpty()) {
+                produce("PDF with images", "${stemOf(name)}_with_images.pdf") { dest ->
+                    val added = PdfOps.insertImages(context, documentUri, password, uris, dest)
+                    "Appended $added page${if (added == 1) "" else "s"}"
+                }
+            }
+        }
+        val folderPick = rememberPickFolder { dir ->
+            scope.launch {
+                busy = "Splitting pages…"
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching { PdfOps.splitToPages(context, documentUri, password, dir, name) }
+                }
+                busy = null
+                outcome.onSuccess { written ->
+                    snackbar.showSnackbar("Wrote ${written.size} PDF file${if (written.size == 1) "" else "s"}")
+                }.onFailure { err ->
+                    snackbar.showSnackbar(err.message ?: "Split failed")
+                }
+            }
+        }
+        val exportAllImagesPick = rememberPickFolder { dir ->
+            scope.launch {
+                busy = "Exporting images…"
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching {
+                        PdfOps.exportImages(
+                            ctx = context,
+                            uri = documentUri,
+                            overlays = annStore.list(uri),
+                            password = password,
+                            pages = emptyList(),
+                            targetWidth = 1600,
+                            dest = dir,
+                            folder = true,
+                            baseName = stemOf(name),
                         )
                     }
                 }
+                busy = null
+                outcome.onSuccess { n -> snackbar.showSnackbar("Exported $n PNG images") }
+                    .onFailure { err -> snackbar.showSnackbar(err.message ?: "Export failed") }
+            }
+        }
 
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    RoundAction(Icons.Filled.List, "Content") { onOpenReader() }
-                    RoundAction(Icons.Filled.Share, "Share") { share() }
-                    RoundAction(Icons.Filled.GridView, "Thumbnail") { onOpenReader() }
-                    RoundAction(Icons.Filled.Save, "Save as") {
-                        produce("Copy of $name", "${base()}_copy.pdf") { dest ->
-                            context.contentResolver.openInputStream(documentUri)?.use { input ->
-                                context.contentResolver.openOutputStream(dest)?.use { output ->
-                                    input.copyTo(output)
-                                }
-                            }
-                            null
+        fun shareDoc() {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, documentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share document"))
+        }
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                    title = { Text("Document tools", style = MaterialTheme.typography.titleMedium) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
                         }
-                    }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                HorizontalDivider()
-
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            store.toggleStar(uri)
+                            starred = !starred
+                        }) {
+                            Icon(
+                                if (starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = "Star",
+                                tint = if (starred) BrandColors.GoldStar else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    MenuRow(Icons.Filled.Add, "Merge Documents") { mergePick.launch(arrayOf("application/pdf")) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Image, "Add image pages") { imagePagePicker.launch("image/*") }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.ContentCut, "Split Document") { dialog = "split" }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Compress, "File Compressor") { dialog = "compress" }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Print, "Print") {
-                        runCatching { printPdf(context, documentUri, name, null) }
-                            .onFailure { scope.launch { snackbar.showSnackbar("Print failed") } }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Bookmark, "Add Bookmark") { dialog = "bookmark" }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Lock, "Set password") { dialog = "password" }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.LockOpen, "Remove password") {
-                        produce("Unlocked PDF", "${base()}_unlocked.pdf") { dest ->
-                            PdfOps.removePassword(context, documentUri, null, dest)
-                            null
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.ViewModule, "Organize pages") { onOpenOrganize() }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Comment, "Annotation list") { annotationsOpen = true }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(
-                        if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        if (starred) "Unstar" else "Star",
-                        tint = if (starred) Color(0xFFF9A825) else null,
+                    // Document hero card
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        store.toggleStar(uri)
-                        starred = !starred
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Info, "File info") {
-                        scope.launch {
-                            busy = "Reading info…"
-                            val info = withContext(Dispatchers.IO) {
-                                runCatching { PdfOps.info(context, documentUri) }.getOrNull()
-                            }
-                            busy = null
-                            infoText = info?.entries?.joinToString("\n") { "${it.key}: ${it.value}" } ?: "Could not read info"
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Save, "Edit & annotate") { onOpenAnnotate() }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Add, "Fill form") { onOpenFillForm() }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    MenuRow(Icons.Filled.Info, "Sign document") { onOpenSign() }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                }
-            }
-            BusyOverlay(busy)
-        }
-    }
-
-    when (dialog) {
-        "split" -> SplitDialog(
-            onExtractRange = { from, to ->
-                dialog = null
-                produce("Extracted pages", "${base()}_pages.pdf") { dest ->
-                    PdfOps.extractRange(context, documentUri, from, to, null, dest)
-                    null
-                }
-            },
-            onSplitFolder = {
-                dialog = null
-                folderPick.launch(null)
-            },
-            onDismiss = { dialog = null },
-        )
-
-        "compress" -> CompressDialog(
-            onConfirm = { choice ->
-                dialog = null
-                if (choice == 0) {
-                    compressWidth = 1400
-                    compressQuality = 72
-                } else {
-                    compressWidth = 900
-                    compressQuality = 52
-                }
-                produce("Compressed PDF", "${base()}_compressed.pdf") { dest ->
-                    val (before, after) = PdfOps.compress(
-                        context,
-                        documentUri,
-                        null,
-                        compressWidth,
-                        compressQuality,
-                        dest,
-                    )
-                    "Compressed: ${formatSize(before)} → ${formatSize(after)}"
-                }
-            },
-            onDismiss = { dialog = null },
-        )
-
-        "bookmark" -> BookmarkDialog(
-            onAdd = { page ->
-                dialog = null
-                bookmarkStore.toggle(uri, (page - 1).coerceAtLeast(0), "Page $page")
-                scope.launch { snackbar.showSnackbar("Bookmark added") }
-            },
-            onDismiss = { dialog = null },
-        )
-
-        "password" -> PasswordSetDialog(
-            onSet = { pwd ->
-                dialog = null
-                produce("Protected PDF", "${base()}_protected.pdf") { dest ->
-                    PdfOps.setPassword(context, documentUri, null, pwd, pwd, dest)
-                    null
-                }
-            },
-            onDismiss = { dialog = null },
-        )
-    }
-
-    infoText?.let { text ->
-        AlertDialog(
-            onDismissRequest = { infoText = null },
-            title = { Text("Result") },
-            text = { Text(text) },
-            confirmButton = { TextButton(onClick = { infoText = null }) { Text("OK") } },
-        )
-    }
-
-    if (annotationsOpen) {
-        val overlays = remember(uri) { annStore.list(uri) }
-        AlertDialog(
-            onDismissRequest = { annotationsOpen = false },
-            title = { Text("Annotations (${overlays.size})") },
-            text = {
-                if (overlays.isEmpty()) {
-                    Text("No annotations yet. Use Edit & annotate to add some.")
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-                        items(overlays.size) { i ->
-                            val o = overlays[i]
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(modifier = Modifier.size(14.dp).background(Color(o.color), CircleShape))
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(o.kind.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 13.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PdfPreviewThumb(
+                                uri = uri,
+                                modifier = Modifier.width(56.dp).height(74.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "${handle.pageCount} page${if (handle.pageCount == 1) "" else "s"}  ·  ${formatSize(size)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!password.isNullOrEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "Page ${o.page + 1}${if (o.text.isNotBlank()) " · ${o.text}" else ""}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
+                                        "Encrypted (unlocked)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrandColors.Amber,
                                     )
                                 }
-                                IconButton(onClick = { annStore.remove(uri, o.id); annotationsOpen = false }) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete")
+                            }
+                        }
+                    }
+
+                    // Quick pill actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        QuickPill(Icons.Rounded.Edit, "Annotate", BrandColors.Crimson, Modifier.weight(1f)) { onOpenAnnotate() }
+                        QuickPill(Icons.Rounded.Share, "Share", BrandColors.Blue, Modifier.weight(1f)) { shareDoc() }
+                        QuickPill(Icons.Rounded.Print, "Print", BrandColors.Teal, Modifier.weight(1f)) {
+                            scope.launch {
+                                runCatching { printPdf(context, documentUri, name, password) }
+                                    .onFailure { snackbar.showSnackbar(it.message ?: "Print failed") }
+                            }
+                        }
+                        QuickPill(Icons.Rounded.SaveAs, "Save copy", BrandColors.Indigo, Modifier.weight(1f)) {
+                            produce("Copy of $name", "${stemOf(name)}_copy.pdf") { dest ->
+                                if (!password.isNullOrEmpty()) {
+                                    PdfOps.removePassword(context, documentUri, password, dest)
+                                    "Decrypted copy"
+                                } else {
+                                    context.contentResolver.openInputStream(documentUri)?.use { input ->
+                                        context.contentResolver.openOutputStream(dest)?.use { output -> input.copyTo(output) }
+                                    }
+                                    null
                                 }
                             }
                         }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { annotationsOpen = false }) { Text("Close") } },
-        )
-    }
 
-    pendingResult.value?.let { result ->
-        ResultPreview(
-            file = result,
-            title = pendingTitle,
-            suggestedName = pendingSuggested,
-            note = pendingNote,
-            onDiscard = {
-                runCatching { result.delete() }
-                pendingResult.value = null
-            },
-        )
+                    ToolGroupCard("Edit & Markup") {
+                        ToolRowItem(Icons.Rounded.Draw, "Edit & Annotate", "Pen, highlight, text, shapes, whiteout, image", BrandColors.Crimson) { onOpenAnnotate() }
+                        ToolRowItem(Icons.Rounded.Assignment, "Fill form", "Interactive AcroForm fields & flatten", BrandColors.Indigo) { onOpenFillForm() }
+                        ToolRowItem(Icons.Rounded.EditNote, "Sign document", "Transparent signature & PKCS#7 cert", BrandColors.Violet) { onOpenSign() }
+                        ToolRowItem(Icons.Rounded.BrandingWatermark, "Add watermark", "Diagonal or flat stamp on all pages", BrandColors.Blue) { dialog = "watermark" }
+                        ToolRowItem(Icons.Rounded.FormatListNumbered, "Add page numbers", "Header or footer numbering", BrandColors.Teal) { dialog = "pagenums" }
+                        ToolRowItem(Icons.Rounded.Comment, "Annotations", "${annStore.count(uri)} saved locally", BrandColors.Amber, showDivider = false) { annotationsOpen = true }
+                    }
+
+                    ToolGroupCard("Pages & Optimize") {
+                        ToolRowItem(Icons.Rounded.GridView, "Organize pages", "Rotate, reorder, duplicate, insert, delete", BrandColors.Teal) { onOpenOrganize() }
+                        ToolRowItem(Icons.Rounded.MergeType, "Merge with PDFs", "Combine more PDFs onto the end", BrandColors.Indigo) { mergePick.launch(arrayOf("application/pdf")) }
+                        ToolRowItem(Icons.Rounded.AddPhotoAlternate, "Add image pages", "Append photos as new PDF pages", BrandColors.Emerald) { imagePagePicker.launch("image/*") }
+                        ToolRowItem(Icons.Rounded.ContentCut, "Split / Extract", "Custom range, odd/even, or every page", BrandColors.Amber) { dialog = "split" }
+                        ToolRowItem(Icons.Rounded.Compress, "Compress PDF", "Shrink size with 3 quality levels", BrandColors.Crimson, showDivider = false) { dialog = "compress" }
+                    }
+
+                    ToolGroupCard("Convert & Export") {
+                        ToolRowItem(Icons.Rounded.Image, "Export all as PNG", "Save every page as an image", BrandColors.Emerald) { exportAllImagesPick.launch(null) }
+                        ToolRowItem(Icons.Rounded.TextSnippet, "Export text (.txt)", "Extract plain readable text", BrandColors.Blue) {
+                            produce("Extracted text", "${stemOf(name)}.txt", "text/plain") { dest ->
+                                val chars = PdfOps.exportText(context, documentUri, password, dest, false)
+                                "$chars characters"
+                            }
+                        }
+                        ToolRowItem(Icons.Rounded.Bookmark, "Add bookmark", "Bookmark any page", BrandColors.GoldStar, showDivider = false) { dialog = "bookmark" }
+                    }
+
+                    ToolGroupCard("Security & Info") {
+                        ToolRowItem(Icons.Rounded.Lock, "Protect PDF", "AES-128 password & permissions", BrandColors.Crimson) { dialog = "password" }
+                        ToolRowItem(Icons.Rounded.LockOpen, "Unlock PDF", "Remove password protection", BrandColors.Emerald) {
+                            produce("Unlocked PDF", "${stemOf(name)}_unlocked.pdf") { dest ->
+                                PdfOps.removePassword(context, documentUri, password, dest)
+                                "Password removed"
+                            }
+                        }
+                        ToolRowItem(Icons.Rounded.Edit, "Edit metadata", "Title, author, subject & keywords", BrandColors.Indigo) {
+                            scope.launch {
+                                busy = "Reading metadata…"
+                                metaInitial = withContext(Dispatchers.IO) {
+                                    runCatching { PdfOps.readMetadata(context, documentUri, password) }.getOrDefault(PdfMetadata())
+                                }
+                                busy = null
+                                dialog = "metadata"
+                            }
+                        }
+                        ToolRowItem(Icons.Rounded.Info, "Document info", "Pages, version, producer & size", BrandColors.Slate, showDivider = false) {
+                            scope.launch {
+                                busy = "Reading info…"
+                                val info = withContext(Dispatchers.IO) {
+                                    runCatching { PdfOps.info(context, documentUri, password) }.getOrNull()
+                                }
+                                busy = null
+                                infoText = info?.entries?.joinToString("\n") { "${it.key}: ${it.value}" }
+                                    ?: "Could not read info"
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                }
+                BusyOverlay(busy)
+            }
+        }
+
+        // ---- dialogs ----
+        when (dialog) {
+            "split" -> ExtractPagesDialog(
+                maxPage = handle.pageCount,
+                onDismiss = { dialog = null },
+                onExtract = { indices, label ->
+                    dialog = null
+                    produce("Extracted PDF", "${stemOf(name)}_pages.pdf") { dest ->
+                        PdfOps.extractSpecificPages(context, documentUri, indices, password, dest)
+                        "$label · ${indices.size} pages"
+                    }
+                },
+            )
+
+            "compress" -> CompressPdfDialog(
+                onConfirm = { width, quality, label ->
+                    dialog = null
+                    produce("Compressed PDF", "${stemOf(name)}_compressed.pdf") { dest ->
+                        val (before, after) = PdfOps.compress(context, documentUri, password, width, quality, dest)
+                        val pct = if (before > 0L) ((before - after) * 100L / before).coerceAtLeast(0L) else 0L
+                        "$label: ${formatSize(before)} → ${formatSize(after)} (−$pct%)"
+                    }
+                },
+                onDismiss = { dialog = null },
+            )
+
+            "watermark" -> WatermarkDialog(
+                onApply = { cfg ->
+                    dialog = null
+                    produce("Watermarked PDF", "${stemOf(name)}_watermarked.pdf") { dest ->
+                        PdfOps.addWatermark(context, documentUri, password, cfg, dest)
+                        "Watermark: \"${cfg.text}\""
+                    }
+                },
+                onDismiss = { dialog = null },
+            )
+
+            "pagenums" -> PageNumbersDialog(
+                onApply = { cfg ->
+                    dialog = null
+                    produce("Numbered PDF", "${stemOf(name)}_numbered.pdf") { dest ->
+                        PdfOps.addPageNumbers(context, documentUri, password, cfg, dest)
+                        "Added page numbers"
+                    }
+                },
+                onDismiss = { dialog = null },
+            )
+
+            "metadata" -> MetadataDialog(
+                initial = metaInitial,
+                onSave = { updated ->
+                    dialog = null
+                    produce("Updated PDF", "${stemOf(name)}_meta.pdf") { dest ->
+                        PdfOps.updateMetadata(context, documentUri, password, updated, dest)
+                        "Metadata updated"
+                    }
+                },
+                onDismiss = { dialog = null },
+            )
+
+            "password" -> ProtectPdfDialog(
+                onSet = { pwd, allowPrint, allowCopy ->
+                    dialog = null
+                    produce("Protected PDF", "${stemOf(name)}_protected.pdf") { dest ->
+                        PdfOps.setPassword(context, documentUri, password, pwd, pwd, dest, allowPrint, allowCopy)
+                        "Protected with AES-128"
+                    }
+                },
+                onDismiss = { dialog = null },
+            )
+
+            "bookmark" -> {
+                var pageStr by remember { mutableStateOf("1") }
+                AlertDialog(
+                    onDismissRequest = { dialog = null },
+                    shape = RoundedCornerShape(22.dp),
+                    title = { Text("Add bookmark", fontWeight = FontWeight.SemiBold) },
+                    text = {
+                        OutlinedTextField(
+                            value = pageStr,
+                            onValueChange = { pageStr = it.filter(Char::isDigit) },
+                            label = { Text("Page (1 – ${handle.pageCount})") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            val p = (pageStr.toIntOrNull() ?: 1).coerceIn(1, handle.pageCount)
+                            bookmarkStore.addOrUpdate(uri, p - 1, "Page $p")
+                            dialog = null
+                            scope.launch { snackbar.showSnackbar("Bookmarked page $p") }
+                        }) { Text("Add") }
+                    },
+                    dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+                )
+            }
+        }
+
+        infoText?.let { text ->
+            AlertDialog(
+                onDismissRequest = { infoText = null },
+                shape = RoundedCornerShape(22.dp),
+                title = { Text("Document info", fontWeight = FontWeight.SemiBold) },
+                text = { Text(text, style = MaterialTheme.typography.bodyMedium) },
+                confirmButton = { TextButton(onClick = { infoText = null }) { Text("Close") } },
+            )
+        }
+
+        if (annotationsOpen) {
+            var overlays by remember(uri, annotationsOpen) { mutableStateOf(annStore.list(uri)) }
+            AlertDialog(
+                onDismissRequest = { annotationsOpen = false },
+                shape = RoundedCornerShape(22.dp),
+                title = { Text("Annotations (${overlays.size})", fontWeight = FontWeight.SemiBold) },
+                text = {
+                    if (overlays.isEmpty()) {
+                        Text("No annotations yet. Tap Edit & Annotate to mark up this document.")
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().height(300.dp)) {
+                            items(overlays.size) { i ->
+                                val o = overlays[i]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.size(14.dp).background(Color(o.color), CircleShape))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(o.kind.label(), style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            "Page ${o.page + 1}${if (o.text.isNotBlank()) " · ${o.text}" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        annStore.remove(uri, o.id)
+                                        overlays = annStore.list(uri)
+                                    }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { annotationsOpen = false }) { Text("Close") } },
+            )
+        }
+
+        pendingResult.value?.let { result ->
+            ResultPreview(
+                file = result,
+                title = pendingTitle,
+                suggestedName = pendingSuggested,
+                mime = pendingMime,
+                note = pendingNote,
+                onDiscard = {
+                    runCatching { result.delete() }
+                    pendingResult.value = null
+                },
+            )
+        }
     }
 }
 
 @Composable
-private fun SplitDialog(
-    onExtractRange: (Int, Int) -> Unit,
-    onSplitFolder: () -> Unit,
+private fun QuickPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(tintSurface(accent), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ToolGroupCard(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column { content() }
+        }
+    }
+}
+
+@Composable
+private fun ToolRowItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    showDivider: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Column(modifier = Modifier.clickable(onClick = onClick)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(tintSurface(accent), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 66.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+    }
+}
+
+// ---- Reusable dialogs also called from HomeScreen Tools tab ----
+
+@Composable
+fun CompressPdfDialog(
+    onConfirm: (targetWidth: Int, quality: Int, label: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var from by remember { mutableStateOf("1") }
-    var to by remember { mutableStateOf("1") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Split document") },
-        text = {
-            Column {
-                Text("Extract a page range into a new PDF:")
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = from,
-                        onValueChange = { from = it.filter(Char::isDigit) },
-                        label = { Text("From") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = to,
-                        onValueChange = { to = it.filter(Char::isDigit) },
-                        label = { Text("To") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                TextButton(onClick = onSplitFolder) {
-                    Text("Or split every page into a folder…")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val f = ((from.toIntOrNull() ?: 1) - 1).coerceAtLeast(0)
-                val t = ((to.toIntOrNull() ?: from.toIntOrNull() ?: 1) - 1).coerceAtLeast(f)
-                onExtractRange(f, t)
-            }) { Text("Extract") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    val presets = listOf(
+        Triple("High quality", "1800 px · JPEG 84 · crisp text", 1800 to 84),
+        Triple("Balanced", "1400 px · JPEG 70 · recommended", 1400 to 70),
+        Triple("Extreme", "900 px · JPEG 50 · smallest size", 900 to 50),
     )
-}
-
-@Composable
-private fun CompressDialog(onConfirm: (Int) -> Unit, onDismiss: () -> Unit) {
-    val options = listOf("Balanced (1400 px, JPEG 72)", "Smallest file")
-    var choice by remember { mutableStateOf(0) }
+    var selected by remember { mutableStateOf(1) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Compress PDF") },
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Compress PDF", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column {
-                Text("Pages are rasterised, so text stops being selectable but the file shrinks a lot.")
-                Spacer(Modifier.height(10.dp))
-                options.forEachIndexed { index, label ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = choice == index, onClick = { choice = index })
-                        Text(label)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Preserves original page dimensions. Great for scans & photo-heavy files (note: text becomes rasterized).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                presets.forEachIndexed { idx, (label, sub, _) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected == idx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier.fillMaxWidth().clickable { selected = idx },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected == idx, onClick = { selected = idx })
+                            Column {
+                                Text(label, style = MaterialTheme.typography.titleSmall)
+                                Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(choice) }) { Text("Compress") } },
+        confirmButton = {
+            Button(onClick = {
+                val (label, _, cfg) = presets[selected]
+                onConfirm(cfg.first, cfg.second, label)
+            }) { Text("Compress") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun BookmarkDialog(onAdd: (Int) -> Unit, onDismiss: () -> Unit) {
-    var page by remember { mutableStateOf("1") }
+fun WatermarkDialog(onApply: (WatermarkConfig) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("CONFIDENTIAL") }
+    var color by remember { mutableStateOf(ANNOTATION_COLORS.first()) }
+    var opacity by remember { mutableStateOf(0.22f) }
+    var size by remember { mutableStateOf(46f) }
+    var diagonal by remember { mutableStateOf(true) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add bookmark") },
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Add watermark", fontWeight = FontWeight.SemiBold) },
         text = {
-            OutlinedTextField(
-                value = page,
-                onValueChange = { page = it.filter(Char::isDigit) },
-                label = { Text("Page number") },
-                singleLine = true,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Watermark text") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ANNOTATION_COLORS.take(6).forEach { c ->
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(c))
+                                .border(if (c == color) 3.dp else 1.dp, if (c == color) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
+                                .clickable { color = c },
+                        )
+                    }
+                }
+                Column {
+                    Text("Opacity: ${(opacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                    Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.08f..0.75f)
+                }
+                Column {
+                    Text("Font size: ${size.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
+                    Slider(value = size, onValueChange = { size = it }, valueRange = 18f..96f)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Diagonal angle", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = diagonal, onCheckedChange = { diagonal = it })
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(page.toIntOrNull() ?: 1) }) { Text("Add") }
+            Button(
+                onClick = { onApply(WatermarkConfig(text, color, opacity, size, diagonal)) },
+                enabled = text.isNotBlank(),
+            ) { Text("Apply") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun PasswordSetDialog(onSet: (String) -> Unit, onDismiss: () -> Unit) {
-    var pwd by remember { mutableStateOf("") }
+fun PageNumbersDialog(onApply: (PageNumberConfig) -> Unit, onDismiss: () -> Unit) {
+    val formats = listOf("Page {n} of {total}", "{n} / {total}", "{n}")
+    val positions = listOf("Bottom left", "Bottom center", "Bottom right", "Top center")
+    var fmtIdx by remember { mutableStateOf(0) }
+    var posIdx by remember { mutableStateOf(1) }
+    var startStr by remember { mutableStateOf("1") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Set password") },
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Add page numbers", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column {
-                Text("A copy of the document will be protected with this password (AES-128).")
-                Spacer(Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Format", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    formats.forEachIndexed { idx, f ->
+                        FilterChip(
+                            selected = fmtIdx == idx,
+                            onClick = { fmtIdx = idx },
+                            label = { Text(f.replace("{n}", "1").replace("{total}", "5")) },
+                        )
+                    }
+                }
+                Text("Position", style = MaterialTheme.typography.labelMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = posIdx == 0, onClick = { posIdx = 0 }, label = { Text(positions[0]) })
+                        FilterChip(selected = posIdx == 1, onClick = { posIdx = 1 }, label = { Text(positions[1]) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = posIdx == 2, onClick = { posIdx = 2 }, label = { Text(positions[2]) })
+                        FilterChip(selected = posIdx == 3, onClick = { posIdx = 3 }, label = { Text(positions[3]) })
+                    }
+                }
+                OutlinedTextField(
+                    value = startStr,
+                    onValueChange = { startStr = it.filter(Char::isDigit) },
+                    label = { Text("Start numbering at") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onApply(
+                    PageNumberConfig(
+                        format = formats[fmtIdx],
+                        position = posIdx,
+                        startNumber = (startStr.toIntOrNull() ?: 1).coerceAtLeast(1),
+                    ),
+                )
+            }) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun MetadataDialog(initial: PdfMetadata, onSave: (PdfMetadata) -> Unit, onDismiss: () -> Unit) {
+    var title by remember(initial) { mutableStateOf(initial.title) }
+    var author by remember(initial) { mutableStateOf(initial.author) }
+    var subject by remember(initial) { mutableStateOf(initial.subject) }
+    var keywords by remember(initial) { mutableStateOf(initial.keywords) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Edit metadata", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(author, { author = it }, label = { Text("Author") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(keywords, { keywords = it }, label = { Text("Keywords") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(initial.copy(title = title.trim(), author = author.trim(), subject = subject.trim(), keywords = keywords.trim()))
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun ProtectPdfDialog(
+    onSet: (password: String, allowPrint: Boolean, allowCopy: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pwd by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var visible by remember { mutableStateOf(false) }
+    var allowPrint by remember { mutableStateOf(true) }
+    var allowCopy by remember { mutableStateOf(true) }
+    val mismatch = confirm.isNotEmpty() && pwd != confirm
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text("Protect PDF", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Encrypts a copy using AES-128 standard protection.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
                     value = pwd,
                     onValueChange = { pwd = it },
                     label = { Text("Password") },
                     singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it },
+                    label = { Text("Confirm password") },
+                    singleLine = true,
+                    isError = mismatch,
+                    supportingText = if (mismatch) {
+                        { Text("Passwords do not match") }
+                    } else null,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Allow printing", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = allowPrint, onCheckedChange = { allowPrint = it })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Allow copying text", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = allowCopy, onCheckedChange = { allowCopy = it })
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (pwd.isNotBlank()) onSet(pwd) }) { Text("Set") }
+            Button(
+                onClick = { onSet(pwd, allowPrint, allowCopy) },
+                enabled = pwd.isNotBlank() && pwd == confirm,
+            ) { Text("Protect") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(76.dp)
-            .clickable { onClick() }
-            .padding(vertical = 4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(52.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary)
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(label, fontSize = 12.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun MenuRow(
-    icon: ImageVector,
-    label: String,
-    tint: Color? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(20.dp))
-        Text(label, fontWeight = FontWeight.Medium)
-    }
 }
